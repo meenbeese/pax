@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Gem version to publish (for example, 1.0.0)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -29,31 +35,42 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
+            rubygems_platform: x86_64-linux
           - goos: linux
             goarch: arm64
+            rubygems_platform: aarch64-linux
           - goos: darwin
             goarch: amd64
+            rubygems_platform: x86_64-darwin
           - goos: darwin
             goarch: arm64
+            rubygems_platform: arm64-darwin
           - goos: windows
             goarch: amd64
+            rubygems_platform: x64-mingw-ucrt
           - goos: windows
             goarch: arm64
+            rubygems_platform: arm64-mingw-ucrt
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
       - name: Build release archive
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          TAG: ${{ github.ref_name }}
+          RUBYGEMS_PLATFORM: ${{ matrix.rubygems_platform }}
+          VERSION_INPUT: ${{ inputs.version || github.ref_name }}
         run: |
           set -eu
-          version="${TAG#v}"
+          version="${VERSION_INPUT#v}"
           package="pax_${version}_${GOOS}_${GOARCH}"
+          gem_file="dist/pax-cli-${version}-${RUBYGEMS_PLATFORM}.gem"
           binary="pax"
           if [ "$GOOS" = windows ]; then
             binary="pax.exe"
@@ -65,7 +82,18 @@ jobs:
           cp README.md LICENSE.txt "dist/$package/"
           mkdir -p "dist/$package/docs"
           cp docs/CLI.md "dist/$package/docs/CLI.md"
-          "dist/$package/$binary" --help > "dist/$package/CLI.txt"
+          if [ "$GOOS" != linux ] || [ "$GOARCH" != amd64 ]; then
+            GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+              -ldflags="-s -w -X main.version=$version" \
+              -o "$RUNNER_TEMP/pax-help" ./cmd/pax
+            "$RUNNER_TEMP/pax-help" --help > "dist/$package/CLI.txt"
+          else
+            "dist/$package/$binary" --help > "dist/$package/CLI.txt"
+          fi
+          mkdir -p libexec
+          cp "dist/$package/$binary" libexec/
+          PAX_VERSION="$version" PAX_GEM_PLATFORM="$RUBYGEMS_PLATFORM" \
+            gem build pax-cli.gemspec --output "$gem_file"
           tar -C dist -czf "dist/${package}.tar.gz" "$package"
           sha256sum "dist/${package}.tar.gz" > "dist/${package}.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
@@ -75,8 +103,14 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gem-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*.gem
+          if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -90,7 +124,54 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" dist/* \
+          gh release create "$TAG" dist/*.tar.gz dist/*.sha256 \
             --title "Pax $TAG" \
             --verify-tag \
             --generate-notes
+
+  publish-gems:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            rubygems_platform: x86_64-linux
+          - goos: linux
+            goarch: arm64
+            rubygems_platform: aarch64-linux
+          - goos: darwin
+            goarch: amd64
+            rubygems_platform: x86_64-darwin
+          - goos: darwin
+            goarch: arm64
+            rubygems_platform: arm64-darwin
+          - goos: windows
+            goarch: amd64
+            rubygems_platform: x64-mingw-ucrt
+          - goos: windows
+            goarch: arm64
+            rubygems_platform: arm64-mingw-ucrt
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          name: gem-${{ matrix.goos }}-${{ matrix.goarch }}
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - name: Publish platform gems
+        env:
+          GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
+          RUBYGEMS_PLATFORM: ${{ matrix.rubygems_platform }}
+          VERSION_INPUT: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -eu
+          if [ -z "$GEM_HOST_API_KEY" ]; then
+            echo "Missing required GitHub Actions secret: RUBYGEMS_API_KEY" >&2
+            exit 1
+          fi
+          version="${VERSION_INPUT#v}"
+          gem push "dist/pax-cli-${version}-${RUBYGEMS_PLATFORM}.gem"

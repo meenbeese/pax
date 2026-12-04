@@ -17,6 +17,17 @@ make build
 ./build/pax --help
 ```
 
+On supported Ruby platforms, install the prebuilt CLI from RubyGems:
+
+```sh
+gem install pax-cli
+pax --help
+```
+
+The gem includes a native CLI binary for Linux, macOS, and Windows on amd64
+and arm64. Release tags publish the platform gems to RubyGems; repository
+maintainers must configure the `RUBYGEMS_API_KEY` GitHub Actions secret.
+
 `make install` installs the binary into Go's configured `GOBIN` (or
 `GOPATH/bin`). To build a container image, run `make docker-build`.
 The image runs as a non-root user; when mounting local files, pass your host
@@ -110,9 +121,9 @@ make docs
 
 `make docs` regenerates the CLI reference from the Go command. GitHub Actions
 runs tests and vet on Linux and macOS, builds the container image, and creates
-cross-platform release archives when a `v*` tag is pushed. A release tag is
-the only action that publishes release artifacts. It does not publish to a
-package registry.
+cross-platform release archives when a `v*` tag is pushed. A release tag
+publishes GitHub release artifacts and the platform gems to RubyGems when the
+`RUBYGEMS_API_KEY` secret is configured.
 
 The Go CLI is the only implementation shipped by this repository. Some formats
 require ecosystem or platform tools at runtime, as noted in the format tables.

@@ -19,6 +19,7 @@ pax.wiki
 /pax
 /build/
 /dist/
+/libexec/
 
 # python
 *.pyc
