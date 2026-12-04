@@ -1,0 +1,17 @@
+.git
+.github
+.bundle
+.yardoc
+build
+coverage
+dist
+test
+tmp
+*.gem
+*.rpm
+*.deb
+*.pkg
+*.pkg.tar*
+*.snap
+*.tgz
+*.txz

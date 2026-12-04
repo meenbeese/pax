@@ -13,31 +13,23 @@
 
 # build byproducts
 build-*/*
-fpm.wiki
+pax.wiki
 *.gem
 *.pkg
+/pax
+/build/
+/dist/
 
 # python
 *.pyc
 *.egg-info
 
-# RVM
-.rvmrc
-.ruby-gemset
-.ruby-version
-
-.yardoc
 coverage
 test/tmp
-Gemfile.lock
 
 # OS X
 .DS_Store
 
-.rbx
-.vagrant
-
-# RubyMine
 .idea/
 
 docs/_build

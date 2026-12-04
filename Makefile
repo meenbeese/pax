@@ -1,73 +1,41 @@
-GEMSPEC=$(shell ls *.gemspec)
-VERSION=$(shell awk -F\" '/VERSION =/ { print $$2 }' lib/fpm/version.rb)
-NAME=$(shell awk -F\" '/spec.name/ { print $$2 }' $(GEMSPEC))
-GEM=$(NAME)-$(VERSION).gem
+VERSION ?= 1.0
+BUILD_DIR ?= build
+PAX := $(BUILD_DIR)/pax
 
-.PHONY: test
+.PHONY: all build test vet check docs install clean docker-build
+
+all: build
+
+build:
+	mkdir -p $(BUILD_DIR)
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(PAX) ./cmd/pax
+
 test:
-	rm -rf .yardoc
-	sh notify-failure.sh rspec
+	go test ./...
 
-.PHONY: testloop
-testloop:
-	while true; do \
-		$(MAKE) test; \
-		$(MAKE) wait-for-changes; \
-	done
+vet:
+	go vet ./...
 
-.PHONY: serve-coverage
-serve-coverage:
-	cd coverage; python -mSimpleHTTPServer
+check: vet test
 
-.PHONY: wait-for-changes
-wait-for-changes:
-	-inotifywait --exclude '\.swp' -e modify $$(find $(DIRS) -name '*.rb'; find $(DIRS) -type d)
+docs:
+	mkdir -p docs
+	{ \
+	  printf '%s\n' '# Command-line reference' '' \
+	    'Generated from the Go CLI. Run `make docs` after changing CLI options.' '' \
+	    '```text'; \
+	  go run ./cmd/pax --help; \
+	  printf '%s\n' '```'; \
+	} > docs/CLI.md
 
-.PHONY: package
-package: | $(GEM)
+install:
+	go install -trimpath -ldflags="-s -w -X main.version=$(VERSION)" ./cmd/pax
 
-.PHONY: gem
-gem: $(GEM)
+docker-build:
+	docker build --build-arg VERSION=$(VERSION) -t pax:$(VERSION) .
 
-$(GEM):
-	gem build $(GEMSPEC)
+docker-run:
+	docker run --rm -it --user "$(shell id -u):$(shell id -g)" -v "$(PWD):/work" pax:$(VERSION) --help
 
-.PHONY: test-package
-test-package: $(GEM)
-	# Sometimes 'gem build' makes a faulty gem.
-	gem unpack $(GEM)
-	rm -rf ftw-$(VERSION)/
-
-.PHONY: publish
-publish: test-package
-	gem push $(GEM)
-
-.PHONY: install
-install: $(GEM)
-	gem install $(GEM)
-
-.PHONY:
 clean:
-	rm -rf package-*/ *.rpm *.deb *.gz *.tar *.gem .yardoc/
-
-publish-docs:
-	$(MAKE) -C docs publish
-
-release-prep: package
-	rm -f docs/changelog_links.rst docs/cli-reference.rst
-	make -C docs build package-type-cli
-
-# Testing in docker.
-# The dot file is a sentinal file that will built a docker image, and tag it.
-# The normal make target runs said image, mounting CWD against it.
-SECONDARY: .docker-test-minimal .docker-test-everything
-.docker-test-%: Gemfile.lock fpm.gemspec Dockerfile
-	DOCKER_BUILDKIT=1 docker build -t fpm-test-$*  --build-arg BASE_ENV=$* --build-arg TARGET=test .
-	touch "$@"
-
-docker-test-%: .docker-test-%
-	docker run -v `pwd`:/src fpm-test-$*
-
-docker-release-%:
-	DOCKER_BUILDKIT=1 docker build -t fpm  --build-arg BASE_ENV=$* --build-arg TARGET=release --squash .
-
+	rm -f $(PAX)
